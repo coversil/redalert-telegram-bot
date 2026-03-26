@@ -1,0 +1,4 @@
+python-socketio[asyncio_client]
+aiohttp
+python-telegram-bot
+python-dotenv
