@@ -198,30 +198,51 @@ async def on_end_alert(alert):
 
 # --- Connect to RedAlert ---
 async def connect_redalert():
-    """Connect to RedAlert Socket.IO server."""
-    try:
-        if USE_TEST_SERVER:
-            url = "https://redalert.orielhaim.com/test"
-            log.info("Connecting to TEST server (no API key needed)...")
-            await sio.connect(url, transports=["websocket", "polling"])
+    """Connect to RedAlert Socket.IO server with robust retry."""
+    while True:
+        try:
+            if sio.connected:
+                log.info("Already connected to RedAlert, skipping...")
+                return
+            if USE_TEST_SERVER:
+                url = "https://redalert.orielhaim.com/test"
+                log.info("Connecting to TEST server (no API key needed)...")
+                await sio.connect(url, transports=["websocket", "polling"])
+            else:
+                url = "https://redalert.orielhaim.com"
+                log.info("Connecting to PRODUCTION server...")
+                await sio.connect(url, auth={"apiKey": REDALERT_API_KEY}, transports=["websocket", "polling"])
+            log.info("RedAlert connected! Waiting for alerts...")
+            return
+        except Exception as e:
+            log.error("Failed to connect to RedAlert: %s", e)
+            log.info("Will retry in 10 seconds...")
+            await asyncio.sleep(10)
+
+
+async def watchdog():
+    """Periodically check RedAlert connection and reconnect if needed."""
+    while True:
+        await asyncio.sleep(30)
+        if not sio.connected:
+            log.warning("WATCHDOG: RedAlert disconnected! Reconnecting...")
+            try:
+                await connect_redalert()
+            except Exception as e:
+                log.error("WATCHDOG: Reconnection failed: %s", e)
         else:
-            url = "https://redalert.orielhaim.com"
-            log.info("Connecting to PRODUCTION server...")
-            await sio.connect(url, auth={"apiKey": REDALERT_API_KEY}, transports=["websocket", "polling"])
-        log.info("RedAlert connected! Waiting for alerts...")
-    except Exception as e:
-        log.error("Failed to connect to RedAlert: %s", e)
-        log.info("Will retry in 10 seconds...")
-        await asyncio.sleep(10)
-        asyncio.create_task(connect_redalert())
+            log.debug("WATCHDOG: RedAlert connection alive")
 
 
 async def post_init(application):
     """Called after the Telegram bot is initialized."""
     global bot
     bot = application.bot
+    log.info("Telegram bot initialized, connecting to RedAlert...")
     # Connect to RedAlert in the background
     asyncio.create_task(connect_redalert())
+    # Start watchdog
+    asyncio.create_task(watchdog())
 
 
 def main():
